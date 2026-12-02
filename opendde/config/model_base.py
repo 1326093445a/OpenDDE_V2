@@ -4,6 +4,7 @@
 from typing import Any
 
 from opendde.config.common.types import (
+    DefaultNoneWithType,
     GlobalConfigValue,
     ListValue,
     ValueMaybeNone,
@@ -31,12 +32,13 @@ model_configs: dict[str, Any] = {
     "sigma_data": 16.0,
     "blocks_per_ckpt": ValueMaybeNone(1),
     "hidden_scale_up": True,
-    "triangle_multiplicative": "auto",
-    "triangle_attention": "auto",
+    "triangle_multiplicative": "flashpairformer",
+    "triangle_attention": "cuequivariance",
     "enable_diffusion_shared_vars_cache": False,
     "enable_efficient_fusion": False,
-    "enable_tf32": True,
-    # Inference defaults to bf16; pass --dtype fp32 for full precision.
+    "enable_tf32": False,
+    # Stable pre-replay inference baseline. BF16 retains the length-dependent
+    # AMP policy; FP32 remains an explicit override. See inference_instructions.md.
     "dtype": "bf16",
     "skip_amp": {
         "sample_diffusion": True,
@@ -55,6 +57,16 @@ model_configs: dict[str, Any] = {
             "2560": 64,
         },
         "sample_diffusion_chunk_size": ValueMaybeNone(5),
+        "confidence_sample_chunk_size": ValueMaybeNone(5),
+        "early_stop_ipsae_threshold": DefaultNoneWithType(float),
+        "batch_refill": False,
+        "batch_max_padding_ratio": 0.0,
+        "batch_max_pair_tokens": 0,
+        "diffusion_cache_max_mb": 2048,
+        "share_diffusion_sample_conditioning": True,
+        "diffusion_attention_backend": "reference",  # Efficient layout is opt-in.
+        "diffusion_cuda_graph": False,  # Replay is opt-in; compilation is benchmark-only.
+        "reuse_diffusion_window_masks": True,
     },
     "inference_noise_scheduler": {
         "s_max": 160.0,

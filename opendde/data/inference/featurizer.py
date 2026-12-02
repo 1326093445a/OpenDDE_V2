@@ -17,6 +17,7 @@ from opendde.data.msa.msa_featurizer import InferenceMSAFeaturizer
 from opendde.data.template.template_featurizer import InferenceTemplateFeaturizer
 from opendde.data.template.template_utils import TemplateHitFeaturizer
 from opendde.data.utils import data_type_transform, make_dummy_feature
+from opendde.metrics.ipsae import protein_token_groups, validate_ipsae_interface
 from opendde.utils.torch_utils import dict_to_tensor
 
 logger = logging.getLogger(__name__)
@@ -142,6 +143,19 @@ class InferenceFeaturizer:
             )
             sanitize_masked_external_features(feat, masked, unknown_id)
 
+        interface = single_sample_dict.get("ipsae_interface")
+        if interface is not None:
+            groups = protein_token_groups(
+                atom_array, feat["atom_to_token_idx"], feat["token_index"].numel()
+            )
+            interface = validate_ipsae_interface(interface, groups)
+            chain_to_asym = {
+                str(chain): str(asym)
+                for chain, asym in zip(atom_array.chain_id, atom_array.asym_id_int)
+            }
+            feat["ipsae_interface"] = [
+                [chain_to_asym[chain] for chain in side] for side in interface
+            ]
         data = {
             "input_feature_dict": feat,
             "N_asym": len(torch.unique(feat["asym_id"])),
@@ -150,4 +164,6 @@ class InferenceFeaturizer:
             "N_msa": feat["msa"].shape[0],
             "entity_poly_type": entity_poly_type_and_seqs["entity_poly_type"],
         }
+        if interface is not None:
+            data["ipsae_interface"] = interface
         return data, atom_array

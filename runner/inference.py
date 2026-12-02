@@ -17,6 +17,8 @@ from opendde.config.common.parser import parse_sys_args
 from opendde.config.inference import (
     apply_runtime_compatibility,
     build_inference_config,
+    validate_inference_schedule,
+    validate_input_batching,
 )
 from opendde.config.schema import OpenDDEConfig
 from opendde.data.inference.featurizer import InferenceFeaturizer
@@ -99,6 +101,7 @@ class InferenceRunner:
     """Loads the model once and predicts inference jobs with it."""
 
     def __init__(self, configs: OpenDDEConfig) -> None:
+        validate_inference_schedule(configs)
         self.device = select_torch_device(
             configs.device, local_rank=DIST_WRAPPER.local_rank
         )
@@ -161,6 +164,50 @@ class InferenceRunner:
             )
         return prediction
 
+    @torch.no_grad()
+    def predict_batch(self, data: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """Predict a ragged job list without sharing atom metadata between jobs."""
+        if not data:
+            raise ValueError("Inference batch must contain at least one job")
+        from runner.batched_prediction import _precision_bucket
+
+        if len({_precision_bucket(int(item["N_token"])) for item in data}) != 1:
+            raise ValueError("A batch cannot cross inference precision buckets")
+        update_inference_configs(self.configs, int(data[0]["N_token"]))
+        amp = (
+            torch.autocast(device_type=self.device.type, dtype=torch.bfloat16)
+            if self.configs.dtype == "bf16" and self.device.type in {"cuda", "mps"}
+            else nullcontext()
+        )
+        features = [to_device(item["input_feature_dict"], self.device) for item in data]
+        with amp:
+            return self.model.forward_batch(features)
+
+    @torch.no_grad()
+    def predict_refill(self, batches, on_prediction):
+        from opendde.model.opendde import _tf32_runtime_scope
+        from opendde.model.refill import forward_refill
+
+        amp = (
+            torch.autocast(device_type=self.device.type, dtype=torch.bfloat16)
+            if self.configs.dtype == "bf16" and self.device.type in {"cuda", "mps"}
+            else nullcontext()
+        )
+
+        def features():
+            for batch in batches:
+                update_inference_configs(self.configs, int(batch[0][1]["N_token"]))
+                yield [
+                    (key, to_device(data["input_feature_dict"], self.device), seed)
+                    for key, data, seed in batch
+                ]
+
+        with amp, _tf32_runtime_scope(self.configs.enable_tf32):
+            self.last_refill_stats = forward_refill(
+                self.model, features(), on_prediction
+            )
+        return self.last_refill_stats
+
     def predict_job(self, job: Mapping[str, Any], seed: int) -> None:
         """Featurize, predict and write one job with one seed."""
         name = job["name"]
@@ -189,6 +236,12 @@ class InferenceRunner:
         A failure is written to ERR/<name>.txt and the remaining jobs still
         run; the call raises once all jobs are done if any failed.
         """
+        if native_batching_enabled(self.configs):
+            from runner.batched_prediction import infer_predict_batched
+
+            with disable_cudnn_benchmark(self.device):
+                infer_predict_batched(self, self.configs, jobs)
+            return
         cli_seeds = list(self.configs.seeds) if self.configs.seeds else None
         failures = []
         with disable_cudnn_benchmark(self.device):
@@ -227,6 +280,19 @@ class InferenceRunner:
             )
 
 
+def native_batching_enabled(configs):
+    return (
+        getattr(configs, "batch_size", 1) > 1
+        or getattr(
+            getattr(configs, "infer_setting", None), "diffusion_cuda_graph", False
+        )
+        or getattr(
+            getattr(configs, "infer_setting", None), "early_stop_ipsae_threshold", None
+        )
+        is not None
+    )
+
+
 @contextmanager
 def opendde_kernel_inference_context(configs: OpenDDEConfig):
     """Enter the optional ``opendde_kernel`` inference context when installed.
@@ -239,6 +305,13 @@ def opendde_kernel_inference_context(configs: OpenDDEConfig):
     (unless ``OPENDDE_KERNEL=1`` explicitly requires it); all runtime failures
     from an installed ``opendde_kernel`` propagate unchanged.
     """
+    if native_batching_enabled(configs):
+        validate_input_batching(configs)
+        logger.info(
+            "Native batching uses the OpenDDE module APIs; skipping OpenDDE-Kernel auto-activation."
+        )
+        yield
+        return
     switch = os.environ.get("OPENDDE_KERNEL", "auto").strip().lower()
     try:
         import opendde_kernel

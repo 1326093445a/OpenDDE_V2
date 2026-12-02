@@ -137,7 +137,7 @@ _CCD_COMPONENTS = os.path.join(default_root_dir(), "common", "components.cif")
 def real_ccd():
     if not os.path.exists(_CCD_COMPONENTS):
         pytest.skip("CCD components.cif is unavailable")
-    previous = (ccd.COMPONENTS_FILE, ccd.RKDIT_MOL_PKL)
+    previous = ccd.get_ccd_cache_paths()
     ccd.set_ccd_cache_paths(_CCD_COMPONENTS, _CCD_COMPONENTS + ".rdkit_mol.pkl")
     yield
     ccd.set_ccd_cache_paths(*previous)

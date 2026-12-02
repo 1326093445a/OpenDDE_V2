@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Aureka AI Research
 # Copyright 2021 AlQuraishi Laboratory
+# FlashPairformer integration adapted from Mol-1, Copyright 2026 Molence Bio.
 
 
 from abc import ABC, abstractmethod
@@ -110,6 +111,18 @@ class BaseTriangleMultiplicativeUpdate(nn.Module, ABC):
 
         self.sigmoid = nn.Sigmoid()
 
+    def _load_from_state_dict(self, *args, **kwargs):
+        from .flashpairformer import clear_flashpairformer_cache
+
+        clear_flashpairformer_cache(self)
+        return super()._load_from_state_dict(*args, **kwargs)
+
+    def _apply(self, *args, **kwargs):
+        from .flashpairformer import clear_flashpairformer_cache
+
+        clear_flashpairformer_cache(self)
+        return super()._apply(*args, **kwargs)
+
     def _combine_projections(self, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
         if self._outgoing:
             a = permute_final_dims(a, (2, 0, 1))
@@ -180,14 +193,24 @@ class TriangleMultiplicativeUpdate(BaseTriangleMultiplicativeUpdate):
         Returns:
             [*, N_res, N_res, C_z] update of z
         """
-        if triangle_multiplicative not in {"torch", "cuequivariance"}:
+        if triangle_multiplicative not in {
+            "torch",
+            "cuequivariance",
+            "flashpairformer",
+        }:
             raise ValueError(
-                "triangle_multiplicative must be 'cuequivariance' or 'torch', "
+                "triangle_multiplicative must be 'cuequivariance', 'flashpairformer' or 'torch', "
                 f"but got {triangle_multiplicative}"
             )
 
-        # cuEquivariance requires the hidden dimension to equal c_z. Unsupported
-        # shapes and non-CUDA devices use the PyTorch implementation instead.
+        if triangle_multiplicative == "flashpairformer":
+            from .flashpairformer import triangle_multiplication
+
+            update = triangle_multiplication(self, z, mask)
+            if update is not None:
+                return update
+            triangle_multiplicative = "cuequivariance" if z.is_cuda else "torch"
+
         if (
             triangle_multiplicative == "cuequivariance"
             and z.is_cuda
@@ -200,7 +223,7 @@ class TriangleMultiplicativeUpdate(BaseTriangleMultiplicativeUpdate):
             return kernel_triangular_mult(
                 z[None],
                 direction="outgoing" if self._outgoing else "incoming",
-                mask=z.new_ones(z.shape[:-1])[None] if mask is None else mask,
+                mask=(z.new_ones(z.shape[:-1]) if mask is None else mask)[None],
                 norm_in_weight=norm_in_weight,
                 norm_in_bias=norm_in_bias,
                 p_in_weight=torch.cat(
@@ -309,6 +332,26 @@ class TriangleAttention(nn.Module):
         triangle_attention: str = "torch",
     ) -> torch.Tensor:
         "triangle! triangle!"
+        if x.ndim > 3 and triangle_attention == "torch":
+            # Keep independent jobs separate while slicing triangle rows.
+            # chunk_layer's expand(...).reshape(...) would materialize a
+            # [B, N, H, N, N] triangle bias when flattening B and the expanded
+            # row axis. Slice first to bound that cubic temporary by the chunk.
+            output = torch.empty_like(x)
+            for start in range(0, x.shape[-3], chunk_size):
+                end = start + chunk_size
+                chunk = x[..., start:end, :, :]
+                chunk_biases = [
+                    bias if bias.shape[-4] == 1 else bias[..., start:end, :, :, :]
+                    for bias in biases
+                ]
+                output[..., start:end, :, :] = self.mha(
+                    q_x=chunk,
+                    kv_x=chunk,
+                    biases=chunk_biases,
+                    triangle_attention=triangle_attention,
+                )
+            return output
         mha_inputs = {
             "q_x": x,
             "kv_x": x,
@@ -363,7 +406,13 @@ class TriangleAttention(nn.Module):
 
         biases = [mask_bias, triangle_bias]
 
-        if chunk_size is not None:
+        if triangle_attention == "cuequivariance" and x.ndim > 3:
+            # The fused kernel tiles internally. Preserve B and triangle rows;
+            # flattening them materializes a cubic-sized broadcast of the bias.
+            x = self.mha(
+                q_x=x, kv_x=x, biases=biases, triangle_attention=triangle_attention
+            )
+        elif chunk_size is not None:
             x = self._chunk(
                 x,
                 biases,

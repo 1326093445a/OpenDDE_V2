@@ -672,6 +672,7 @@ class MSAModule(nn.Module):
         self,
         input_feature_dict: dict[str, Any],
         s_inputs: torch.Tensor,
+        msa_generator: Optional[torch.Generator] = None,
     ) -> Optional[torch.Tensor]:
         # If n_blocks < 1, return z unchanged.
         if self.n_blocks < 1:
@@ -687,6 +688,7 @@ class MSAModule(nn.Module):
             num_msa=self.train_msa_depth if self.training else self.eval_msa_depth,
             msa_mask=input_feature_dict.get("msa_mask"),
             gap_token=self.input_feature["msa"] - 1,
+            generator=msa_generator,
         )
         # pylint: disable=E1102
         msa_feat["msa"] = torch.nn.functional.one_hot(
@@ -715,6 +717,7 @@ class MSAModule(nn.Module):
         triangle_multiplicative: str = "torch",
         triangle_attention: str = "torch",
         chunk_size: Optional[int] = None,
+        msa_generator: Optional[torch.Generator] = None,
     ) -> torch.Tensor:
         """
         Args:
@@ -738,9 +741,12 @@ class MSAModule(nn.Module):
             torch.Tensor: the updated z
                 [..., N_token, N_token, c_z]
         """
+        # Native batches pass a per-job stream; serial and training callers
+        # retain the existing global RNG by leaving msa_generator unset.
         msa_sample = self._prepare_msa_sample(
             input_feature_dict=input_feature_dict,
             s_inputs=s_inputs,
+            msa_generator=msa_generator,
         )
         if msa_sample is None:
             return z

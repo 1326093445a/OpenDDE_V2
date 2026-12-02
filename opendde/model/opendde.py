@@ -13,6 +13,7 @@ import torch.nn as nn
 
 from opendde.config.schema import OpenDDEConfig
 from opendde.data.tokenizer import STRUCTURAL_TOKEN_ROLES
+from opendde.metrics.ipsae import feature_protein_token_groups
 from opendde.model import sample_confidence
 from opendde.model.generator import (
     InferenceNoiseScheduler,
@@ -273,6 +274,7 @@ class OpenDDE(nn.Module):
         s: torch.Tensor,
         z: torch.Tensor,
         chunk_size: Optional[int] = None,
+        run_refiner: bool = True,
     ) -> tuple[dict[str, Any], torch.Tensor, torch.Tensor, torch.Tensor]:
         if not self.enable_structural_token_expansion:
             return input_feature_dict, s_inputs, s, z
@@ -347,7 +349,7 @@ class OpenDDE(nn.Module):
         structural_feature_dict = self.relative_position_encoding.generate_relp(
             structural_feature_dict
         )
-        if self.enable_structural_token_refiner:
+        if self.enable_structural_token_refiner and run_refiner:
             s, z = self.run_structural_token_refiner(
                 s=s,
                 z=z,
@@ -851,6 +853,7 @@ class OpenDDE(nn.Module):
             z_trunk=z_trunk,
             pair_mask=pair_mask,
             x_pred_coords=x_pred_coords,
+            sample_chunk_size=self.configs.infer_setting.confidence_sample_chunk_size,
             triangle_multiplicative=triangle_multiplicative,
             triangle_attention=triangle_attention,
             chunk_size=chunk_size,
@@ -963,6 +966,16 @@ class OpenDDE(nn.Module):
             if is_inference
             else input_feature_dict["ref_element"],
             offload_to_cpu=is_inference,
+            ipsae_interface=input_feature_dict.get("ipsae_interface"),
+            ipsae_groups=(
+                feature_protein_token_groups(
+                    input_feature_dict,
+                    residue_confidence_inputs["atom_to_token_idx"],
+                    residue_confidence_inputs["token_asym_id"],
+                )
+                if {"ref_atom_name_chars", "is_protein"} <= input_feature_dict.keys()
+                else None
+            ),
         )
         return pred_dict
 
@@ -1265,6 +1278,20 @@ class OpenDDE(nn.Module):
             is_inference=True,
         )
         return pred_dict, log_dict, time_tracker
+
+    @torch.no_grad()
+    def forward_batch(self, features: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Predict independent complexes; each result retains the B=1 output schema."""
+        from opendde.config.inference import validate_input_batching
+        from opendde.model.batching import forward_batch
+
+        if not features:
+            raise ValueError("Inference batch must contain at least one job.")
+        validate_input_batching(self.configs, batch_size=max(2, len(features)))
+        if self.training:
+            raise ValueError("Batched prediction requires model.eval().")
+        with _tf32_runtime_scope(self.configs.enable_tf32):
+            return forward_batch(self, features)
 
     def forward(
         self,

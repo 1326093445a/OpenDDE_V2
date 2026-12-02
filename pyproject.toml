@@ -58,6 +58,14 @@ dependencies = [
 
 [project.optional-dependencies]
 cpu = []
+flashpairformer = ["opt_core==0.5.228.0; platform_system == 'Linux' and platform_machine == 'x86_64'"]
+native-gpu = [
+  "cuequivariance==0.10.0; platform_system == 'Linux' and platform_machine == 'x86_64'",
+  "cuequivariance-torch==0.10.0; platform_system == 'Linux' and platform_machine == 'x86_64'",
+  "cuequivariance-ops-cu13==0.10.0; platform_system == 'Linux' and platform_machine == 'x86_64'",
+  "cuequivariance-ops-torch-cu13==0.10.0; platform_system == 'Linux' and platform_machine == 'x86_64'",
+  "opt_core==0.5.228.0; platform_system == 'Linux' and platform_machine == 'x86_64'",
+]
 gpu = [
   "opendde-kernel>=1.0.0,<2; platform_system == 'Linux' and platform_machine == 'x86_64'",
 ]

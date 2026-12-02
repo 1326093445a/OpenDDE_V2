@@ -3,6 +3,9 @@
 Concise reference for preparing runtime data and running the inference
 commands of `runner/batch_inference.py`.
 
+See [V2 native batching and optimization settings](v2_inference_optimizations.md)
+for multi-design/MSA batching, padding policy, grouped ipSAE and optional replay.
+
 ## Environment
 
 Run commands either inside the official `aurekaresearch/opendde:v2` Docker
@@ -99,7 +102,7 @@ Useful environment variables:
 | `OPENDDE_COMMON_URL` | Override common runtime file download root. Falls back to `OPENDDE_DEPENDENCY_URL` when set. |
 | `OPENDDE_SEARCH_DATABASE_URL` | Override template/RNA-MSA database download root. |
 | `LAYERNORM_TYPE` | LayerNorm backend; defaults to `torch`. Set to `fast_layernorm` to opt into the fused kernel. |
-| `TRIANGLE_ATTENTION` / `TRIANGLE_MULTIPLICATIVE` | Triangle kernel selection, `cuequivariance` or `torch`; the CLI flags `--triatt_kernel` / `--trimul_kernel` default to `auto`. |
+| `TRIANGLE_ATTENTION` / `TRIANGLE_MULTIPLICATIVE` | Triangle kernel selection, `cuequivariance` or `torch`; the CLI defaults are cuEquivariance attention and FlashPairformer TMK3 multiplication. Use `torch` for CPU/MPS. |
 | `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` | Useful for large inputs. |
 
 Template/RNA-MSA preprocessing also needs HMMER. Template inference may need
@@ -269,7 +272,7 @@ other jobs ran before it in the same JSON or process.
 | `--use_tfg_guidance` | Enable Training-Free Guidance. |
 | `--dtype` | `bf16` or `fp32`. |
 | `--device` | `auto`, `cpu`, or `cuda`; auto uses CUDA when available and otherwise CPU. |
-| `--trimul_kernel`, `--triatt_kernel` | `auto`, `cuequivariance`, or `torch`. |
+| `--trimul_kernel`, `--triatt_kernel` | `auto`, `cuequivariance`, or `torch`; multiplication also supports `flashpairformer` (default). Attention defaults to `cuequivariance`. |
 
 Run `python runner/batch_inference.py <command> --help` for the full option list.
 

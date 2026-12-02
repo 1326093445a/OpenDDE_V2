@@ -36,6 +36,28 @@ OpenDDE is an open-source, all-atom biomolecular foundation model that turns co-
   - The v1 Docker image can be pulled with `docker pull aurekaresearch/opendde:v1`.
   - The [2026ARK-AB Benchmark](benchmarks/2026ARK_AB) is now available.
 
+## Native batching and inference optimizations
+
+This `v2` branch also carries the optimized inference path from `v1-optimized`:
+multiple designs per GPU, independent job sharding across GPUs, protein-MSA
+batching, stable atom aggregation, TMK3 triangle multiplication, diffusion
+projection reuse and grouped ipSAE. Torch LayerNorm and sample chunks of five
+are the baseline; CUDA replay, efficient diffusion attention, screening and
+refill remain optional.
+
+```bash
+# In a V2 environment with the native-gpu extra and V2 weights installed:
+OPENDDE_KERNEL=0 opendde pred \
+  -i examples/cofold/native_batch_v2.json -o output/v2_batch \
+  --use_msa false --batch_size 2 --batch_max_padding_ratio 1.0 --sample 5
+```
+
+Batch size counts designs; sample count applies to each design. Padding limits
+are disabled by default. Use `1.0` to group only matching residue **and**
+structural-token counts, and keep grouping fixed when comparing BF16 results.
+See [V2 optimization instructions and validation](docs/v2_inference_optimizations.md)
+for installation, multi-GPU/MSA commands, optional features and measured limits.
+
 ## Installation
 
 OpenDDE 2.0.0 supports CPython `3.12`, `3.13`, and `3.14` (with Linux `x86_64` GPU acceleration via PyTorch `2.12` / CUDA `13.0` and `opendde-kernel` directly from PyPI). Choose Docker or source installation with [`uv`](https://docs.astral.sh/uv/getting-started/installation/).

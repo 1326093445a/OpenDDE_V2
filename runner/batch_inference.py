@@ -237,11 +237,11 @@ def build_predict_config(
     model_name: str = DEFAULT_MODEL_NAME,
     load_checkpoint_path: str = "",
     use_msa: bool = True,
-    trimul_kernel: str = "auto",
-    triatt_kernel: str = "auto",
+    trimul_kernel: str = "flashpairformer",
+    triatt_kernel: str = "cuequivariance",
     enable_cache: bool = True,
     enable_fusion: bool = True,
-    enable_tf32: bool = True,
+    enable_tf32: bool = False,
     deterministic: bool = False,
     use_template: bool = False,
     use_rna_msa: bool = False,
@@ -249,6 +249,18 @@ def build_predict_config(
     kalign_binary_path: Optional[str] = None,
     use_tfg_guidance: bool = False,
     tfg_rigid: tuple[str, ...] = (),
+    batch_size: int = 1,
+    batch_max_padding_ratio: float = 0.0,
+    batch_max_pair_tokens: int = 0,
+    diffusion_chunk_size: int = 5,
+    confidence_chunk_size: int = 5,
+    diffusion_cache_max_mb: int = 2048,
+    share_diffusion_sample_conditioning: bool = True,
+    reuse_diffusion_window_masks: bool = True,
+    diffusion_attention_backend: str = "reference",
+    diffusion_cuda_graph: bool = False,
+    early_stop_ipsae_threshold: Optional[float] = None,
+    batch_refill: bool = False,
 ) -> OpenDDEConfig:
     """The inference config of the ``pred`` options (see ``predict``)."""
     if use_rna_msa and not use_msa:
@@ -283,6 +295,20 @@ def build_predict_config(
     configs.need_atom_confidence = need_atom_confidence
     configs.sample_diffusion.guidance["enable"] = use_tfg_guidance
     configs.sample_diffusion.guidance["rigid"].update(parse_rigid_overrides(tfg_rigid))
+    configs.batch_size = batch_size
+    configs.infer_setting.batch_max_padding_ratio = batch_max_padding_ratio
+    configs.infer_setting.batch_max_pair_tokens = batch_max_pair_tokens
+    configs.infer_setting.sample_diffusion_chunk_size = diffusion_chunk_size
+    configs.infer_setting.confidence_sample_chunk_size = confidence_chunk_size
+    configs.infer_setting.diffusion_cache_max_mb = diffusion_cache_max_mb
+    configs.infer_setting.share_diffusion_sample_conditioning = (
+        share_diffusion_sample_conditioning
+    )
+    configs.infer_setting.reuse_diffusion_window_masks = reuse_diffusion_window_masks
+    configs.infer_setting.diffusion_attention_backend = diffusion_attention_backend
+    configs.infer_setting.diffusion_cuda_graph = diffusion_cuda_graph
+    configs.infer_setting.early_stop_ipsae_threshold = early_stop_ipsae_threshold
+    configs.infer_setting.batch_refill = batch_refill
     # Revalidate the assigned values.
     configs = OpenDDEConfig.model_validate(configs.model_dump())
     validate_inference_schedule(configs)
@@ -379,14 +405,16 @@ def inference_jsons(
 )
 @click.option(
     "--trimul_kernel",
-    type=click.Choice(("auto", "cuequivariance", "torch"), case_sensitive=False),
-    default="auto",
-    help="Triangle multiplicative update kernel ('auto', 'cuequivariance', or 'torch').",
+    type=click.Choice(
+        ("auto", "cuequivariance", "torch", "flashpairformer"), case_sensitive=False
+    ),
+    default="flashpairformer",
+    help="Triangle multiplicative update kernel ('auto', 'cuequivariance', 'torch', or 'flashpairformer').",
 )
 @click.option(
     "--triatt_kernel",
     type=click.Choice(("auto", "cuequivariance", "torch"), case_sensitive=False),
-    default="auto",
+    default="cuequivariance",
     help="Triangle attention kernel ('auto', 'cuequivariance', or 'torch').",
 )
 @click.option(
@@ -404,7 +432,7 @@ def inference_jsons(
 @click.option(
     "--enable_tf32",
     type=bool,
-    default=True,
+    default=False,
     help="Enable TF32 for FP32 matrix multiplications.",
 )
 @click.option(
@@ -449,6 +477,90 @@ def inference_jsons(
     metavar="KEY=VALUE",
     help="Rigid-body guidance setting (sample_diffusion.guidance.rigid), e.g. "
     "contact=off or late_start=150; repeatable. See docs/tfg_constraint_guidance.md.",
+)
+@click.option(
+    "--batch_size",
+    type=int,
+    default=1,
+    show_default=True,
+    help="Maximum independent designs per forward.",
+)
+@click.option(
+    "--batch_max_padding_ratio",
+    type=float,
+    default=0.0,
+    show_default=True,
+    help="Padding cap on both residue and structural token axes; 1.0 requires exact lengths, 0 disables.",
+)
+@click.option(
+    "--batch_max_pair_tokens",
+    type=int,
+    default=0,
+    show_default=True,
+    help="Maximum padded pair tokens (B * Lmax squared); 0 disables.",
+)
+@click.option(
+    "--diffusion_chunk_size",
+    type=int,
+    default=5,
+    show_default=True,
+    help="Samples per diffusion chunk.",
+)
+@click.option(
+    "--confidence_chunk_size",
+    type=int,
+    default=5,
+    show_default=True,
+    help="Samples per confidence chunk.",
+)
+@click.option(
+    "--diffusion_cache_max_mb",
+    type=int,
+    default=2048,
+    show_default=True,
+    help="Budget for projected diffusion caches in MiB.",
+)
+@click.option(
+    "--share_diffusion_sample_conditioning",
+    type=bool,
+    default=True,
+    show_default=True,
+    help="Reuse conditioning across samples.",
+)
+@click.option(
+    "--reuse_diffusion_window_masks",
+    type=bool,
+    default=True,
+    show_default=True,
+    help="Reuse local atom attention masks.",
+)
+@click.option(
+    "--diffusion_attention_backend",
+    type=click.Choice(("reference", "efficient")),
+    default="reference",
+    show_default=True,
+    help="Diffusion attention layout: reference or efficient.",
+)
+@click.option(
+    "--diffusion_cuda_graph",
+    type=bool,
+    default=False,
+    show_default=True,
+    help="Opt-in native denoiser CUDA graph replay.",
+)
+@click.option(
+    "--early_stop_ipsae_threshold",
+    type=float,
+    default=None,
+    show_default=True,
+    help="Opt-in first-sample ipSAE screening; requires both sample chunks 1.",
+)
+@click.option(
+    "--batch_refill",
+    type=bool,
+    default=False,
+    show_default=True,
+    help="Opt-in exact-shape slot refill with first-sample screening.",
 )
 @search_tool_options(TEMPLATE_SEARCH_TOOLS, RNA_MSA_SEARCH_TOOLS)
 def predict(input: str, **options: Any) -> None:

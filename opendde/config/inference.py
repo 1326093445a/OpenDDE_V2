@@ -2,6 +2,8 @@
 # Copyright (c) 2026 Aureka AI Research
 import copy
 import logging
+import math
+import os
 from collections.abc import Mapping
 from typing import Any, Optional
 
@@ -19,6 +21,7 @@ from opendde.utils.environment import (
 )
 
 TRIANGLE_KERNELS = ("auto", "cuequivariance", "torch")
+TRIANGLE_MULTIPLICATIVE_KERNELS = (*TRIANGLE_KERNELS, "flashpairformer")
 logger = logging.getLogger(__name__)
 
 
@@ -88,9 +91,9 @@ def validate_triangle_kernels(
     triangle_multiplicative: str, triangle_attention: str
 ) -> None:
     """Validate triangle kernel names used by inference."""
-    if triangle_multiplicative not in TRIANGLE_KERNELS:
+    if triangle_multiplicative not in TRIANGLE_MULTIPLICATIVE_KERNELS:
         raise ValueError(
-            "Invalid triangle_multiplicative. Options: 'auto', 'cuequivariance', 'torch'."
+            "Invalid triangle_multiplicative. Options: 'auto', 'cuequivariance', 'torch', 'flashpairformer'."
         )
     if triangle_attention not in TRIANGLE_KERNELS:
         raise ValueError(
@@ -105,8 +108,88 @@ def validate_config_triangle_kernels(configs: OpenDDEConfig) -> None:
     )
 
 
+def validate_early_stopping(configs):
+    settings = configs.infer_setting
+    threshold = settings.get("early_stop_ipsae_threshold")
+    if settings.get("batch_refill", False):
+        if (
+            configs.batch_size < 2
+            or threshold is None
+            or configs.sample_diffusion.N_sample <= 1
+        ):
+            raise ValueError(
+                "batch_refill requires batch_size > 1, early_stop_ipsae_threshold and N_sample > 1"
+            )
+    if threshold is None:
+        return
+    if (
+        isinstance(threshold, bool)
+        or not isinstance(threshold, (int, float))
+        or not math.isfinite(threshold)
+        or not 0 <= threshold <= 1
+    ):
+        raise ValueError(
+            "early_stop_ipsae_threshold must be finite and in [0, 1], or None"
+        )
+    if configs.sample_diffusion.N_sample > 1:
+        for key in ("sample_diffusion_chunk_size", "confidence_sample_chunk_size"):
+            if settings[key] != 1:
+                raise ValueError(
+                    f"First-sample screening requires infer_setting.{key}=1"
+                )
+
+
+def validate_input_batching(
+    configs: OpenDDEConfig, *, batch_size: int | None = None
+) -> None:
+    """Reject unsupported batching combinations before loading assets or weights."""
+    validate_early_stopping(configs)
+    size = getattr(configs, "batch_size", 1) if batch_size is None else batch_size
+    if size < 1:
+        raise ValueError("batch_size must be at least 1.")
+    ratio = configs.infer_setting.batch_max_padding_ratio
+    if not math.isfinite(ratio) or ratio < 0 or 0 < ratio < 1:
+        raise ValueError("batch_max_padding_ratio must be zero (disabled) or >= 1")
+    pair_budget = configs.infer_setting.batch_max_pair_tokens
+    if (
+        isinstance(pair_budget, bool)
+        or not isinstance(pair_budget, int)
+        or pair_budget < 0
+    ):
+        raise ValueError("batch_max_pair_tokens must be a nonnegative integer")
+    if (
+        size == 1
+        and not getattr(configs.infer_setting, "diffusion_cuda_graph", False)
+        and configs.infer_setting.get("early_stop_ipsae_threshold") is None
+    ):
+        return
+    incompatible = []
+    for key in ("use_template", "use_rna_msa"):
+        if getattr(configs, key):
+            incompatible.append(f"{key}=true")
+    if configs.sample_diffusion.guidance.get("enable", False):
+        incompatible.append("TFG guidance")
+    if os.environ.get("OPENDDE_KERNEL", "auto").strip().lower() == "1":
+        incompatible.append(
+            "OPENDDE_KERNEL=1 (native batching requires reference module APIs)"
+        )
+    if configs.num_workers != 0:
+        incompatible.append(
+            "num_workers != 0 (per-job featurization seeding requires 0)"
+        )
+    if os.environ.get("OPENDDE_TRUNK_CACHE"):
+        incompatible.append("OPENDDE_TRUNK_CACHE")
+    if incompatible:
+        raise ValueError(
+            "Native batching (batch_size > 1, diffusion_cuda_graph, or first-sample screening) does not support: "
+            + ", ".join(incompatible)
+        )
+
+
 def validate_inference_schedule(configs: OpenDDEConfig) -> None:
     """Reject empty/negative inference schedules before model initialization."""
+
+    validate_input_batching(configs)
 
     for option, value in (
         ("model.N_cycle", configs.model.N_cycle),
@@ -121,6 +204,10 @@ def validate_inference_schedule(configs: OpenDDEConfig) -> None:
         (
             "infer_setting.sample_diffusion_chunk_size",
             configs.infer_setting.sample_diffusion_chunk_size,
+        ),
+        (
+            "infer_setting.confidence_sample_chunk_size",
+            configs.infer_setting.confidence_sample_chunk_size,
         ),
     ):
         if value is not None and value < 1:
@@ -183,7 +270,7 @@ def validate_triangle_kernel_runtime(
     configs: OpenDDEConfig,
     runtime_status: CuEquivarianceRuntimeStatus,
 ) -> None:
-    if "cuequivariance" not in {
+    if not {"cuequivariance", "flashpairformer"} & {
         configs.triangle_multiplicative,
         configs.triangle_attention,
     }:

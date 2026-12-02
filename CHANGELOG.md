@@ -4,7 +4,20 @@ User-facing changes to OpenDDE are documented here.
 
 ## [Unreleased]
 
-No changes yet.
+- Ported optimized V1 inference to V2: ragged multi-design batching, per-GPU
+  job sharding, per-job protein-MSA sampling, stable CUDA atom aggregation,
+  request-local diffusion projection caches, confidence sample chunks and
+  optional denoiser replay with fatal capture-error handling.
+- Added exact-shape padding limits/pair budgets, grouped ipSAE interfaces,
+  optional first-sample screening and fixed-slot refill. V2 constraint
+  embeddings and training paths are retained; incompatible batching options
+  fail before model loading.
+- Set module-path defaults to Torch LayerNorm, TMK3 multiplication,
+  cuEquivariance attention, five-sample diffusion/confidence chunks and TF32 off.
+  Added a `native-gpu` extra, a batch input example and
+  `docs/v2_inference_optimizations.md` with validation and limits.
+- Updated the upstream unknown-residue test fixture to use V2's public CCD
+  cache-path accessor.
 
 ## [2.0.0] - 2026-12-01
 
