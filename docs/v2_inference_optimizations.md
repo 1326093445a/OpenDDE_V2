@@ -1,8 +1,9 @@
 # V2 native inference optimizations
 
-The `v2` branch ports the optimized V1 inference path to the V2 model. The
-preserved V1 code is on `v1-optimized`. These changes do not convert V1 weights
-into V2 weights: select `opendde_v2` and load its released checkpoint.
+This `OpenDDE_V2` fork ports the optimized V1 inference path to the V2 model.
+Optimized V1 is maintained separately in
+[OpenDDE](https://github.com/1326093445a/OpenDDE). These changes do not convert
+V1 weights into V2 weights: select `opendde_v2` and load its released checkpoint.
 
 ## Environment and defaults
 

@@ -38,7 +38,12 @@ OpenDDE is an open-source, all-atom biomolecular foundation model that turns co-
 
 ## Native batching and inference optimizations
 
-This `v2` branch also carries the optimized inference path from `v1-optimized`:
+This repository is [OpenDDE_V2](https://github.com/1326093445a/OpenDDE_V2),
+a fork of [Aureka OpenDDE](https://github.com/aurekaresearch/OpenDDE).
+Optimized V1 is maintained separately in
+[OpenDDE](https://github.com/1326093445a/OpenDDE).
+
+This V2 fork carries the optimized inference path from V1:
 multiple designs per GPU, independent job sharding across GPUs, protein-MSA
 batching, stable atom aggregation, TMK3 triangle multiplication, diffusion
 projection reuse and grouped ipSAE. Torch LayerNorm and sample chunks of five
@@ -82,8 +87,8 @@ See [docs/docker_installation.md](docs/docker_installation.md) for GPU checks an
 ### Install from source
 
 ```bash
-git clone https://github.com/aurekaresearch/OpenDDE.git
-cd OpenDDE
+git clone https://github.com/1326093445a/OpenDDE_V2.git
+cd OpenDDE_V2
 uv venv --python 3.13
 ```
 
