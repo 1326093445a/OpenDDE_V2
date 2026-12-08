@@ -194,6 +194,8 @@ def sample_diffusion(
         numpy_rng = np.random.default_rng(int(rollout_seed))
 
     num_diffusion_steps = len(noise_schedule) - 1
+    # Compare in the schedule's dtype and transfer the flags once per request.
+    gamma_active = (noise_schedule[1:] > gamma_min).flatten().tolist()
     tfg, rigid = _setup_guidance(
         input_feature_dict, guidance_configs, N_atom, num_diffusion_steps, device, dtype
     )
@@ -223,7 +225,7 @@ def sample_diffusion(
             )
             # Denoise with a predictor-corrector sampler
             # 1. Add noise to move x_{c_tau_last} to x_{t_hat}
-            gamma = float(gamma0) if c_tau > gamma_min else 0
+            gamma = float(gamma0) if gamma_active[step_i] else 0
             t_hat = c_tau_last * (gamma + 1)
 
             delta_noise_level = torch.sqrt(t_hat**2 - c_tau_last**2)

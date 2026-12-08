@@ -20,6 +20,44 @@ def activate(model):
                 parameter.normal_(std=0.02)
 
 
+@pytest.mark.parametrize("fusion", [False, True])
+def test_serial_inference_reuses_projections_and_enters_attention_scope(fusion):
+    from opendde.model.inference_cache import get_diffusion_attention_execution
+    from opendde.model.opendde import OpenDDE
+    from tests.test_native_batching_v2 import _toy_config, _toy_features
+
+    cfg = _toy_config()
+    cfg.enable_diffusion_shared_vars_cache = True
+    cfg.enable_efficient_fusion = fusion
+    cfg.infer_setting.diffusion_attention_backend = "efficient"
+    cfg.infer_setting.serial_diffusion_projection_cache = True
+    torch.manual_seed(13)
+    model = OpenDDE(cfg).eval()
+    activate(model)
+    scopes, caches = [], []
+
+    def observe(module, args, kwargs):
+        scopes.append(get_diffusion_attention_execution())
+        caches.append(kwargs.get("projection_cache"))
+
+    with (
+        torch.no_grad(),
+        model.diffusion_module.register_forward_pre_hook(observe, with_kwargs=True),
+    ):
+        optimized, _, _ = model(_toy_features(7, 103))
+        assert all(scope is scopes[0] for scope in scopes)
+        assert scopes[0].backend == "efficient"
+        assert all(cache is caches[0] for cache in caches)
+        assert len(caches) > 1 and caches[0].pair_biases
+        assert (caches[0].pair is not None) == fusion
+        assert get_diffusion_attention_execution() is None
+        cfg.infer_setting.diffusion_cache_max_mb = 0
+        reference, _, _ = model(_toy_features(7, 103))
+        assert caches[-1] is None
+    for name in ("coordinate", "pae", "pde", "plddt", "resolved"):
+        torch.testing.assert_close(optimized[name], reference[name], atol=0, rtol=0)
+
+
 def make_atom(device="cpu"):
     torch.manual_seed(106)
     module = (

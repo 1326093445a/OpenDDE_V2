@@ -126,6 +126,14 @@ def test_predict_config_build_does_not_mutate_base_defaults():
         ({"cycle": 0}, "N_cycle must be at least 1"),
         ({"step": -1}, "N_step must be at least 1"),
         ({"sample": 0}, "N_sample must be at least 1"),
+        (
+            {"enable_cache": False, "diffusion_conditioning_row_chunk_size": 128},
+            "requires shared diffusion caching",
+        ),
+        (
+            {"enable_cache": False, "serial_diffusion_projection_cache": True},
+            "requires shared diffusion caching",
+        ),
     ],
 )
 def test_predict_config_rejects_invalid_options(kwargs, message):
@@ -159,6 +167,7 @@ def test_raw_inference_config_rejects_nonpositive_schedule(path, value):
     [
         ("chunk_size", 0),
         ("sample_diffusion_chunk_size", -1),
+        ("diffusion_conditioning_row_chunk_size", 0),
     ],
 )
 def test_raw_inference_config_rejects_nonpositive_chunk_sizes(path, value):

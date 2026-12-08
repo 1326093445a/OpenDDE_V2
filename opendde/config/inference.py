@@ -190,6 +190,20 @@ def validate_inference_schedule(configs: OpenDDEConfig) -> None:
     """Reject empty/negative inference schedules before model initialization."""
 
     validate_input_batching(configs)
+    if (
+        configs.infer_setting.diffusion_conditioning_row_chunk_size is not None
+        and not configs.enable_diffusion_shared_vars_cache
+    ):
+        raise ValueError(
+            "diffusion_conditioning_row_chunk_size requires shared diffusion caching"
+        )
+    if (
+        configs.infer_setting.serial_diffusion_projection_cache
+        and not configs.enable_diffusion_shared_vars_cache
+    ):
+        raise ValueError(
+            "serial_diffusion_projection_cache requires shared diffusion caching"
+        )
 
     for option, value in (
         ("model.N_cycle", configs.model.N_cycle),
@@ -208,6 +222,10 @@ def validate_inference_schedule(configs: OpenDDEConfig) -> None:
         (
             "infer_setting.confidence_sample_chunk_size",
             configs.infer_setting.confidence_sample_chunk_size,
+        ),
+        (
+            "infer_setting.diffusion_conditioning_row_chunk_size",
+            configs.infer_setting.diffusion_conditioning_row_chunk_size,
         ),
     ):
         if value is not None and value < 1:

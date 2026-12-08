@@ -94,6 +94,26 @@ def test_sample_diffusion_shape_and_determinism_without_guidance():
     torch.testing.assert_close(out1, out2)
 
 
+def test_sampler_compares_noise_threshold_in_schedule_dtype():
+    inputs = _inputs()
+    inputs["noise_schedule"] = torch.tensor([2, 1, 0], dtype=torch.bfloat16)
+    levels = []
+
+    def denoise(*, x_noisy, t_hat_noise_level, **kwargs):
+        levels.append(t_hat_noise_level.item())
+        return x_noisy
+
+    inputs["denoise_net"] = denoise
+    sample_diffusion(
+        N_sample=2,
+        diffusion_chunk_size=1,
+        rollout_seed=7,
+        gamma_min=0.999,
+        **inputs,
+    )
+    assert levels == [2, 1, 2, 1]
+
+
 def test_tfg_guidance_runs_and_preserves_n_sample():
     _seed(0)
     out = sample_diffusion(N_sample=2, guidance_configs=_tfg_cfg(), **_inputs())

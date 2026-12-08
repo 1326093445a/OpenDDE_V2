@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Aureka AI Research
+from dataclasses import dataclass
 from typing import Any, Optional, Union
 
 import torch
 import torch.nn as nn
 
+from opendde.model.inference_cache import InferenceCacheBudget
 from opendde.model.modules.embedders import (
     FourierEmbedding,
     RelativePositionEncoding,
@@ -17,6 +19,16 @@ from opendde.model.modules.transformer import (
 )
 from opendde.model.triangular.layers import LayerNorm
 from opendde.model.utils import expand_at_dim, get_checkpoint_fn, permute_final_dims
+from opendde.utils.torch_utils import autocasting_disable_decorator
+
+
+@dataclass
+class DiffusionProjectionCache:
+    """Noise-independent tensors owned by one serial sampling request."""
+
+    single: Optional[torch.Tensor] = None
+    pair: Optional[torch.Tensor] = None
+    pair_biases: Optional[dict] = None
 
 
 class DiffusionConditioning(nn.Module):
@@ -93,8 +105,37 @@ class DiffusionConditioning(nn.Module):
         self,
         relp_feature: torch.Tensor,
         z_trunk: torch.Tensor,
+        row_chunk_size: Optional[int] = None,
+        *,
+        disable_amp: bool = False,
     ) -> torch.Tensor:
-        # Pair conditioning
+        prepare = self._prepare_pair_chunk
+        if disable_amp:
+            prepare = autocasting_disable_decorator(True)(prepare)
+        if row_chunk_size is None:
+            return prepare(relp_feature, z_trunk)
+        if row_chunk_size < 1 or torch.is_grad_enabled():
+            raise ValueError(
+                "Pair-conditioning row chunking requires a positive chunk size "
+                "and inference without gradients"
+            )
+        n_token = z_trunk.shape[-3]
+        if n_token <= row_chunk_size:
+            return prepare(relp_feature, z_trunk)
+
+        # Every operation is pointwise in the token axes. Chunk before the
+        # 2*c_z concatenation to bound the largest temporary allocations.
+        result = None
+        for start in range(0, n_token, row_chunk_size):
+            rows = (..., slice(start, start + row_chunk_size), slice(None), slice(None))
+            slab = prepare(relp_feature[rows], z_trunk[rows])
+            if result is None:
+                result = slab.new_empty((*z_trunk.shape[:-1], slab.shape[-1]))
+            result[rows].copy_(slab)
+            del slab
+        return result
+
+    def _prepare_pair_chunk(self, relp_feature, z_trunk):
         z_pair_trunk = z_trunk
         if self.compress_pair_z:
             z_pair_trunk = self.linear_no_bias_z_trunk(self.layernorm_z_trunk(z_trunk))
@@ -302,6 +343,33 @@ class DiffusionModule(nn.Module):
             self.c_z_pair_diffusion, create_offset=False, create_scale=False
         )
 
+    def _transformer_pair(self, pair_z, fusion):
+        pair_z = pair_z.float()
+        if fusion:
+            pair_z = permute_final_dims(self.normalize(pair_z), [2, 0, 1]).contiguous()
+        return pair_z
+
+    def prepare_projection_cache(
+        self, s_inputs, s_trunk, pair_z, *, fusion, max_mb
+    ) -> DiffusionProjectionCache:
+        """Reserve optional projections before the serial denoising loop."""
+        budget = InferenceCacheBudget.for_device(max_mb, pair_z.device)
+        cache = DiffusionProjectionCache()
+        if budget.reserve(s_trunk.numel() * 4):
+            cache.single = self.diffusion_conditioning.prepare_single_cache(
+                s_inputs, s_trunk
+            )
+        transformer = self.diffusion_transformer
+        pair_entries = pair_z.numel() // pair_z.shape[-1]
+        bias_bytes = pair_entries * transformer.n_heads * transformer.n_blocks * 4
+        if budget.reserve(bias_bytes):
+            cache.pair_biases = {}
+        if (fusion or pair_z.dtype != torch.float32) and budget.reserve(
+            pair_z.numel() * 4
+        ):
+            cache.pair = self._transformer_pair(pair_z, fusion)
+        return cache
+
     def f_forward(
         self,
         x_noisy: torch.Tensor,
@@ -317,6 +385,7 @@ class DiffusionModule(nn.Module):
         chunk_size: Optional[int] = None,
         use_conditioning: bool = True,
         enable_efficient_fusion: bool = False,
+        projection_cache: Optional[DiffusionProjectionCache] = None,
     ) -> torch.Tensor:
         """The denoising network used by diffusion sampling.
         As in EDM equation (7), this is F_theta(c_in * x, c_noise(sigma)).
@@ -352,6 +421,15 @@ class DiffusionModule(nn.Module):
         """
         N_sample = r_noisy.size(-3)
         assert t_hat_noise_level.size(-1) == N_sample
+        if projection_cache is not None and (
+            self.training or torch.is_grad_enabled() or not use_conditioning
+        ):
+            raise ValueError(
+                "Diffusion projection caches require conditioned inference"
+            )
+        single_cache = (
+            {} if projection_cache is None else {"single_s": projection_cache.single}
+        )
 
         blocks_per_ckpt = self.blocks_per_ckpt
         if not torch.is_grad_enabled():
@@ -381,6 +459,7 @@ class DiffusionModule(nn.Module):
                 z_trunk=z_trunk,
                 pair_z=pair_z,
                 use_conditioning=use_conditioning,
+                **single_cache,
             )
         # Pair conditioning is shared across diffusion samples and is
         # broadcast inside attention/local atom pair paths.
@@ -428,11 +507,14 @@ class DiffusionModule(nn.Module):
         # Upcast and add the full self-attention single conditioning.
         a_token = a_token.to(dtype=torch.float32)
         a_token = a_token + self.linear_no_bias_s(self.layernorm_s(s_single))
-        if enable_efficient_fusion:
-            z = self.normalize(z_pair.to(dtype=torch.float32))
-            z = permute_final_dims(z, [2, 0, 1]).contiguous()
-        else:
-            z = z_pair.to(dtype=torch.float32)
+        z = None if projection_cache is None else projection_cache.pair
+        if z is None:
+            z = self._transformer_pair(z_pair, enable_efficient_fusion)
+        bias_cache = (
+            {}
+            if projection_cache is None
+            else {"pair_bias_cache": projection_cache.pair_biases}
+        )
         a_token = self.diffusion_transformer(
             a=a_token,
             s=s_single.to(dtype=torch.float32),
@@ -440,6 +522,7 @@ class DiffusionModule(nn.Module):
             chunk_size=chunk_size,
             enable_efficient_fusion=enable_efficient_fusion,
             extra_attn_bias=input_feature_dict.get("structural_pair_attn_bias", None),
+            **bias_cache,
         )
 
         a_token = self.layernorm_a(a_token)
@@ -482,6 +565,7 @@ class DiffusionModule(nn.Module):
         chunk_size: Optional[int] = None,
         use_conditioning: bool = True,
         enable_efficient_fusion: bool = False,
+        projection_cache: Optional[DiffusionProjectionCache] = None,
     ) -> torch.Tensor:
         """One step denoise: x_noisy, noise_level -> x_denoised
 
@@ -523,6 +607,9 @@ class DiffusionModule(nn.Module):
         # Compute the update given r_noisy (the scaled x_noisy)
         # As in EDM:
         #     r_update = F(r_noisy, c_noise(sigma))
+        cache_kwargs = (
+            {} if projection_cache is None else {"projection_cache": projection_cache}
+        )
         r_update = self.f_forward(
             x_noisy=x_noisy,
             r_noisy=r_noisy,
@@ -537,6 +624,7 @@ class DiffusionModule(nn.Module):
             chunk_size=chunk_size,
             use_conditioning=use_conditioning,
             enable_efficient_fusion=enable_efficient_fusion,
+            **cache_kwargs,
         )
 
         # Rescale updates to positions and combine with input positions

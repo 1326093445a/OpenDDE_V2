@@ -101,6 +101,23 @@ def test_installed_opendde_kernel_delegates_disable_flag(monkeypatch):
     assert called == [cfg]
 
 
+def test_serial_efficient_attention_uses_native_model(monkeypatch):
+    cfg = batch_inference.build_predict_config(diffusion_attention_backend="efficient")
+    assert not inference.native_batching_enabled(cfg)
+    _install_fake_opendde_kernel(
+        monkeypatch, lambda _: pytest.fail("efficient attention needs the native model")
+    )
+    monkeypatch.setenv("OPENDDE_KERNEL", "auto")
+    with inference.opendde_kernel_inference_context(cfg):
+        pass
+    monkeypatch.setenv("OPENDDE_KERNEL", "1")
+    with (
+        pytest.raises(ValueError, match="diffusion_attention_backend=efficient"),
+        inference.opendde_kernel_inference_context(cfg),
+    ):
+        pytest.fail("Conflicting kernel selections must fail before inference")
+
+
 def test_opendde_v1_skips_auto_activation_and_rejects_strict_flag(monkeypatch):
     called = []
 

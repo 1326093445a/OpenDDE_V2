@@ -261,6 +261,8 @@ def build_predict_config(
     diffusion_cuda_graph: bool = False,
     early_stop_ipsae_threshold: Optional[float] = None,
     batch_refill: bool = False,
+    diffusion_conditioning_row_chunk_size: Optional[int] = None,
+    serial_diffusion_projection_cache: bool = False,
 ) -> OpenDDEConfig:
     """The inference config of the ``pred`` options (see ``predict``)."""
     if use_rna_msa and not use_msa:
@@ -301,6 +303,12 @@ def build_predict_config(
     configs.infer_setting.sample_diffusion_chunk_size = diffusion_chunk_size
     configs.infer_setting.confidence_sample_chunk_size = confidence_chunk_size
     configs.infer_setting.diffusion_cache_max_mb = diffusion_cache_max_mb
+    configs.infer_setting.diffusion_conditioning_row_chunk_size = (
+        diffusion_conditioning_row_chunk_size
+    )
+    configs.infer_setting.serial_diffusion_projection_cache = (
+        serial_diffusion_projection_cache
+    )
     configs.infer_setting.share_diffusion_sample_conditioning = (
         share_diffusion_sample_conditioning
     )
@@ -519,6 +527,19 @@ def inference_jsons(
     default=2048,
     show_default=True,
     help="Budget for projected diffusion caches in MiB.",
+)
+@click.option(
+    "--diffusion_conditioning_row_chunk_size",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Build the shared diffusion pair cache in row chunks to limit peak memory.",
+)
+@click.option(
+    "--serial_diffusion_projection_cache",
+    type=bool,
+    default=False,
+    show_default=True,
+    help="Reuse fixed single and pair projections in serial diffusion.",
 )
 @click.option(
     "--share_diffusion_sample_conditioning",

@@ -37,6 +37,8 @@ select `--trimul_kernel torch --triatt_kernel torch` explicitly.
 | Padding ratio / pair-token budget | 0 / 0 (limits disabled) |
 | Diffusion shared caches / projection fusion | On |
 | Native projection-cache budget | 2048 MiB, additionally bounded by available memory |
+| Diffusion pair-conditioning row chunk | Off by default |
+| Serial diffusion projection cache | Off by default |
 | TF32 | Off |
 | Efficient diffusion attention / CUDA replay | Off; opt-in |
 | First-sample screening / batch refill | Off; opt-in |
@@ -116,7 +118,16 @@ inference retains upstream auto-activation when the package is installed; use
   sample chunk can cause another capture. This also routes CLI batch size 1
   through the native path. Replay is not a general speedup guarantee.
 - `--diffusion_attention_backend efficient` uses the flattened 4D SDPA layout.
-  It can change floating-point results and remains optional.
+  It works with serial and batched native inference and can change floating-point
+  results.
+- `--diffusion_conditioning_row_chunk_size 128` builds the shared diffusion pair
+  cache in chunks of 128 structural-token rows. Chunking bounds the temporary
+  tensors for projection and concatenation. The completed cache still occupies
+  device memory. This option requires shared diffusion caching, which is enabled
+  by default.
+- `--serial_diffusion_projection_cache true` reuses fixed single and pair
+  projections in unguided serial inference, within the configured projection-cache
+  budget. It requires shared diffusion caching.
 - `--early_stop_ipsae_threshold 0.05 --diffusion_chunk_size 1
   --confidence_chunk_size 1` enables first-generated-sample screening. Zero or
   below-threshold ipSAE can stop generation; unavailable/nonfinite scores do not.
@@ -126,6 +137,11 @@ inference retains upstream auto-activation when the package is installed; use
   retains each survivor's RNG, and writes completion/sample metadata. It does
   not retry an active session by shrinking its width. Leave screening/refill
   off to generate all five samples.
+
+Unguided diffusion reuses atom-to-token sort order and segment lengths within
+each request. Efficient diffusion attention, pair-conditioning row chunking,
+and the serial projection cache use native OpenDDE inference and conflict with
+`OPENDDE_KERNEL=1`.
 
 Compilation experiments from V1 are not enabled or exposed as production flags.
 Fused LayerNorm remains opt-in through `LAYERNORM_TYPE=fast_layernorm`; the V2

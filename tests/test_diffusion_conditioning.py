@@ -59,3 +59,23 @@ def test_unconditioned_diffusion_rejects_conditioned_pair_cache():
             torch.randn(2, 2, 2),
             use_conditioning=False,
         )
+
+
+@pytest.mark.parametrize("batch_shape", [(), (2,)])
+@pytest.mark.parametrize("pair_width", [8, 16])
+def test_pair_row_chunks_keep_compression_and_skip_amp(batch_shape, pair_width):
+    torch.manual_seed(11)
+    module = DiffusionConditioning(c_z=16, c_z_pair_diffusion=pair_width).eval()
+    tokens = 11
+    trunk = torch.randn(*batch_shape, tokens, tokens, 16).bfloat16()
+    relp = torch.randn(
+        *batch_shape, tokens, tokens, module.relpe.linear_no_bias.in_features
+    ).bfloat16()
+    with torch.no_grad():
+        for transition in (module.transition_z1, module.transition_z2):
+            transition.linear_no_bias.weight.normal_(std=0.05)
+        expected = module.prepare_cache(relp, trunk, disable_amp=True)
+        actual = module.prepare_cache(relp, trunk, row_chunk_size=4, disable_amp=True)
+    assert actual.dtype == torch.float32
+    assert actual.shape == (*batch_shape, tokens, tokens, pair_width)
+    torch.testing.assert_close(actual, expected)

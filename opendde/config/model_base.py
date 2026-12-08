@@ -63,6 +63,8 @@ model_configs: dict[str, Any] = {
         "batch_max_padding_ratio": 0.0,
         "batch_max_pair_tokens": 0,
         "diffusion_cache_max_mb": 2048,
+        "diffusion_conditioning_row_chunk_size": DefaultNoneWithType(int),
+        "serial_diffusion_projection_cache": False,
         "share_diffusion_sample_conditioning": True,
         "diffusion_attention_backend": "reference",  # Efficient layout is opt-in.
         "diffusion_cuda_graph": False,  # Replay is opt-in; compilation is benchmark-only.

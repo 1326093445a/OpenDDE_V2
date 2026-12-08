@@ -52,7 +52,7 @@ class DiffusionAttentionExecution:
     masks: dict[tuple, torch.Tensor] = field(default_factory=dict)
     mask_bytes: int = 0
     max_mask_bytes: int = 16 * 1024**2
-    # Graph warmup prepares immutable topology outside stream capture.
+    # Reuse immutable topology in eager calls and prepare it before capture.
     aggregation_plans: dict | None = None
 
 
@@ -71,9 +71,8 @@ def diffusion_attention_scope(
 ):
     """Keep attention choices local to a thread/task and reset even on failure.
 
-    Called only around native batched diffusion. Trunk, confidence, training,
-    serial calls retain their normal execution. Nothing is stored
-    on model modules, and no cache survives this sampling request.
+    Trunk, confidence, and training keep their normal execution. Nothing is
+    stored on model modules, and no cache survives this sampling request.
     """
     if backend not in ("reference", "efficient"):
         raise ValueError("diffusion_attention_backend must be reference or efficient")

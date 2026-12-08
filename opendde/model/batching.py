@@ -612,7 +612,7 @@ def sampling_session(model, states, schedules, seeds, chunk):
             cfg.infer_setting.diffusion_attention_backend,
             cfg.enable_diffusion_shared_vars_cache
             and cfg.infer_setting.reuse_diffusion_window_masks,
-            reuse_aggregation_plans=enabled,
+            reuse_aggregation_plans=True,
         ),
         DenoiserGraph(denoise, enabled=enabled) as graph,
     ):

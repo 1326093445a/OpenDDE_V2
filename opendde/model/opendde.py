@@ -6,6 +6,7 @@ import json
 import os
 import time
 from contextlib import contextmanager
+from functools import partial
 from typing import Any, Optional
 
 import torch
@@ -19,6 +20,7 @@ from opendde.model.generator import (
     InferenceNoiseScheduler,
     sample_diffusion,
 )
+from opendde.model.inference_cache import diffusion_attention_scope
 from opendde.model.modules.confidence import ConfidenceHead
 from opendde.model.modules.diffusion import DiffusionModule
 from opendde.model.modules.embedders import (
@@ -759,9 +761,44 @@ class OpenDDE(nn.Module):
                 "guidance_configs": sample_diffusion_configs.get("guidance"),
             }
         )
-        return autocasting_disable_decorator(self.configs.skip_amp.sample_diffusion)(
+        sample = (
             sample_diffusion
+            if self.training or torch.is_grad_enabled()
+            else self._sample_diffusion_inference
+        )
+        return autocasting_disable_decorator(self.configs.skip_amp.sample_diffusion)(
+            sample
         )(**_configs, **kwargs)
+
+    def _sample_diffusion_inference(self, **kwargs):
+        settings = self.configs.infer_setting
+        guided = (kwargs["guidance_configs"] or {}).get("enable", False)
+        if (
+            not guided
+            and settings.serial_diffusion_projection_cache
+            and self.enable_diffusion_shared_vars_cache
+            and settings.diffusion_cache_max_mb
+            and kwargs["pair_z"] is not None
+            and kwargs["denoise_net"] is self.diffusion_module
+        ):
+            projection_cache = self.diffusion_module.prepare_projection_cache(
+                kwargs["s_inputs"],
+                kwargs["s_trunk"],
+                kwargs["pair_z"],
+                fusion=kwargs.get("enable_efficient_fusion", False),
+                max_mb=settings.diffusion_cache_max_mb,
+            )
+            kwargs["denoise_net"] = partial(
+                kwargs["denoise_net"], projection_cache=projection_cache
+            )
+        with diffusion_attention_scope(
+            settings.diffusion_attention_backend,
+            self.enable_diffusion_shared_vars_cache
+            and settings.reuse_diffusion_window_masks
+            and not guided,
+            reuse_aggregation_plans=not guided,
+        ):
+            return sample_diffusion(**kwargs)
 
     def prepare_diffusion_cache(
         self,
@@ -771,11 +808,23 @@ class OpenDDE(nn.Module):
     ) -> dict[str, Any]:
         cache: dict[str, Any] = {}
         if self.enable_diffusion_shared_vars_cache:
-            cache["pair_z"] = autocasting_disable_decorator(
-                self.configs.skip_amp.sample_diffusion
-            )(self.diffusion_module.diffusion_conditioning.prepare_cache)(
-                input_feature_dict["relp"], z
+            row_chunk_size = (
+                self.configs.infer_setting.diffusion_conditioning_row_chunk_size
+                if not torch.is_grad_enabled() and not self.training
+                else None
             )
+            prepare_pair = self.diffusion_module.diffusion_conditioning.prepare_cache
+            if row_chunk_size is None:
+                prepare_pair = autocasting_disable_decorator(
+                    self.configs.skip_amp.sample_diffusion
+                )(prepare_pair)
+            else:
+                prepare_pair = partial(
+                    prepare_pair,
+                    row_chunk_size=row_chunk_size,
+                    disable_amp=self.configs.skip_amp.sample_diffusion,
+                )
+            cache["pair_z"] = prepare_pair(input_feature_dict["relp"], z)
             cache["p_lm/c_l"] = autocasting_disable_decorator(
                 self.configs.skip_amp.sample_diffusion
             )(self.diffusion_module.atom_attention_encoder.prepare_cache)(

@@ -313,6 +313,23 @@ def opendde_kernel_inference_context(configs: OpenDDEConfig):
         yield
         return
     switch = os.environ.get("OPENDDE_KERNEL", "auto").strip().lower()
+    settings = getattr(configs, "infer_setting", None)
+    native_option = None
+    if getattr(settings, "diffusion_attention_backend", "reference") == "efficient":
+        native_option = "diffusion_attention_backend=efficient"
+    elif getattr(settings, "diffusion_conditioning_row_chunk_size", None) is not None:
+        native_option = "diffusion_conditioning_row_chunk_size"
+    elif getattr(settings, "serial_diffusion_projection_cache", False):
+        native_option = "serial_diffusion_projection_cache"
+    if native_option is not None:
+        if switch == "1":
+            raise ValueError(
+                f"{native_option} requires native OpenDDE inference. "
+                "Set OPENDDE_KERNEL=0."
+            )
+        logger.info("Using native OpenDDE inference for %s.", native_option)
+        yield
+        return
     try:
         import opendde_kernel
     except ModuleNotFoundError as exc:

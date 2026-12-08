@@ -174,6 +174,8 @@ class InferSettingConfig(BaseConfig):
     batch_max_padding_ratio: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     batch_max_pair_tokens: int = Field(default=0, ge=0)
     diffusion_cache_max_mb: int = Field(default=2048, ge=0)
+    diffusion_conditioning_row_chunk_size: Optional[int] = Field(default=None, ge=1)
+    serial_diffusion_projection_cache: bool = False
     share_diffusion_sample_conditioning: bool = True
     diffusion_attention_backend: Literal["reference", "efficient"] = "reference"
     diffusion_cuda_graph: bool = False
