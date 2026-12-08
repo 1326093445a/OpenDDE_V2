@@ -46,9 +46,10 @@ Optimized V1 is maintained separately in
 This V2 fork carries the optimized inference path from V1:
 multiple designs per GPU, independent job sharding across GPUs, protein-MSA
 batching, stable atom aggregation, TMK3 triangle multiplication, diffusion
-projection reuse and grouped ipSAE. Torch LayerNorm and sample chunks of five
-are the baseline; CUDA replay, efficient diffusion attention, screening and
-refill remain optional.
+projection reuse and grouped ipSAE. Native inference defaults to Torch
+LayerNorm, sample chunks of five, efficient diffusion attention, 128-row pair
+conditioning, and serial projection caching. CUDA replay, screening, and refill
+remain optional.
 
 ```bash
 # In a V2 environment with the native-gpu extra and V2 weights installed:
@@ -185,7 +186,7 @@ docker run --rm \
 > [!TIP]
 > **Diffusion steps (`--step`)**: Setting `--step 25` is usually sufficient for strong accuracy and much faster inference. Use `--step 200` (the CLI default) for more stable predictions on challenging targets.
 
-Inference defaults to `bf16` (pass `--dtype fp32` for full precision), automatically uses `OpenDDE-Kernel` on supported NVIDIA GPUs when installed (set `OPENDDE_KERNEL=0` to disable), and reads seeds from `modelSeeds` unless `--seeds` is passed. Outputs are written under `output/<job_name>/seed_<seed>/predictions/`.
+Inference defaults to `bf16` and reads seeds from `modelSeeds` unless `--seeds` is passed. Set `OPENDDE_KERNEL=1` to select the optional OpenDDE-Kernel package for serial inference on supported NVIDIA GPUs. Outputs are written under `output/<job_name>/seed_<seed>/predictions/`.
 
 For production runs, enable `--use_msa true`, `--use_template true`, or `--use_rna_msa true` as needed. Inputs are top-level JSON lists of jobs supporting `proteinChain`, `dnaSequence`, `rnaSequence`, `ligand`, `ion`, and optional `covalent_bonds` (see [docs/infer_json_format.md](docs/infer_json_format.md) for the full schema).
 

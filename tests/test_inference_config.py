@@ -117,6 +117,25 @@ def test_predict_config_build_does_not_mutate_base_defaults():
     assert configs_base["confidence"]["distogram"]["no_bins"] == 96
 
 
+def test_inference_defaults_and_reference_overrides():
+    from runner.batch_inference import build_predict_config
+
+    for cfg in (build_inference_config(), build_predict_config()):
+        assert cfg.infer_setting.diffusion_attention_backend == "efficient"
+        assert cfg.infer_setting.diffusion_conditioning_row_chunk_size == 128
+        assert cfg.infer_setting.serial_diffusion_projection_cache is True
+        assert cfg.infer_setting.diffusion_cuda_graph is False
+
+    cfg = build_predict_config(
+        diffusion_attention_backend="reference",
+        diffusion_conditioning_row_chunk_size=0,
+        serial_diffusion_projection_cache=False,
+    )
+    assert cfg.infer_setting.diffusion_attention_backend == "reference"
+    assert cfg.infer_setting.diffusion_conditioning_row_chunk_size == 0
+    assert cfg.infer_setting.serial_diffusion_projection_cache is False
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
@@ -127,12 +146,8 @@ def test_predict_config_build_does_not_mutate_base_defaults():
         ({"step": -1}, "N_step must be at least 1"),
         ({"sample": 0}, "N_sample must be at least 1"),
         (
-            {"enable_cache": False, "diffusion_conditioning_row_chunk_size": 128},
-            "requires shared diffusion caching",
-        ),
-        (
-            {"enable_cache": False, "serial_diffusion_projection_cache": True},
-            "requires shared diffusion caching",
+            {"diffusion_conditioning_row_chunk_size": -1},
+            "diffusion_conditioning_row_chunk_size",
         ),
     ],
 )
@@ -167,7 +182,6 @@ def test_raw_inference_config_rejects_nonpositive_schedule(path, value):
     [
         ("chunk_size", 0),
         ("sample_diffusion_chunk_size", -1),
-        ("diffusion_conditioning_row_chunk_size", 0),
     ],
 )
 def test_raw_inference_config_rejects_nonpositive_chunk_sizes(path, value):

@@ -25,6 +25,9 @@ INFERENCE_DEVICE_CHOICES: tuple[InferenceDevice, ...] = (
     "cuda",
     "mps",
 )
+DEFAULT_DIFFUSION_ATTENTION_BACKEND = "efficient"
+DEFAULT_DIFFUSION_CONDITIONING_ROW_CHUNK_SIZE = 128
+DEFAULT_SERIAL_DIFFUSION_PROJECTION_CACHE = True
 TriangleKernel = Literal["auto", "cuequivariance", "torch"]
 TriangleMultiplicativeKernel = Literal[
     "auto", "cuequivariance", "torch", "flashpairformer"
@@ -174,10 +177,14 @@ class InferSettingConfig(BaseConfig):
     batch_max_padding_ratio: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     batch_max_pair_tokens: int = Field(default=0, ge=0)
     diffusion_cache_max_mb: int = Field(default=2048, ge=0)
-    diffusion_conditioning_row_chunk_size: Optional[int] = Field(default=None, ge=1)
-    serial_diffusion_projection_cache: bool = False
+    diffusion_conditioning_row_chunk_size: Optional[int] = Field(
+        default=DEFAULT_DIFFUSION_CONDITIONING_ROW_CHUNK_SIZE, ge=0
+    )
+    serial_diffusion_projection_cache: bool = DEFAULT_SERIAL_DIFFUSION_PROJECTION_CACHE
     share_diffusion_sample_conditioning: bool = True
-    diffusion_attention_backend: Literal["reference", "efficient"] = "reference"
+    diffusion_attention_backend: Literal["reference", "efficient"] = (
+        DEFAULT_DIFFUSION_ATTENTION_BACKEND
+    )
     diffusion_cuda_graph: bool = False
     reuse_diffusion_window_masks: bool = True
 

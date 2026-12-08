@@ -9,6 +9,11 @@ from opendde.config.common.types import (
     ListValue,
     ValueMaybeNone,
 )
+from opendde.config.schema import (
+    DEFAULT_DIFFUSION_ATTENTION_BACKEND,
+    DEFAULT_DIFFUSION_CONDITIONING_ROW_CHUNK_SIZE,
+    DEFAULT_SERIAL_DIFFUSION_PROJECTION_CACHE,
+)
 from opendde.tfg.config import default_guidance_config
 
 runtime_configs: dict[str, Any] = {
@@ -63,10 +68,12 @@ model_configs: dict[str, Any] = {
         "batch_max_padding_ratio": 0.0,
         "batch_max_pair_tokens": 0,
         "diffusion_cache_max_mb": 2048,
-        "diffusion_conditioning_row_chunk_size": DefaultNoneWithType(int),
-        "serial_diffusion_projection_cache": False,
+        "diffusion_conditioning_row_chunk_size": ValueMaybeNone(
+            DEFAULT_DIFFUSION_CONDITIONING_ROW_CHUNK_SIZE
+        ),
+        "serial_diffusion_projection_cache": DEFAULT_SERIAL_DIFFUSION_PROJECTION_CACHE,
         "share_diffusion_sample_conditioning": True,
-        "diffusion_attention_backend": "reference",  # Efficient layout is opt-in.
+        "diffusion_attention_backend": DEFAULT_DIFFUSION_ATTENTION_BACKEND,
         "diffusion_cuda_graph": False,  # Replay is opt-in; compilation is benchmark-only.
         "reuse_diffusion_window_masks": True,
     },

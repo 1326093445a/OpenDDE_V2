@@ -13,6 +13,9 @@ from Bio import SeqIO
 from opendde.config.inference import build_inference_config, validate_inference_schedule
 from opendde.config.model_registry import DEFAULT_MODEL_NAME, model_configs
 from opendde.config.schema import (
+    DEFAULT_DIFFUSION_ATTENTION_BACKEND,
+    DEFAULT_DIFFUSION_CONDITIONING_ROW_CHUNK_SIZE,
+    DEFAULT_SERIAL_DIFFUSION_PROJECTION_CACHE,
     INFERENCE_DEVICE_CHOICES,
     INFERENCE_DTYPE_CHOICES,
     OpenDDEConfig,
@@ -257,12 +260,14 @@ def build_predict_config(
     diffusion_cache_max_mb: int = 2048,
     share_diffusion_sample_conditioning: bool = True,
     reuse_diffusion_window_masks: bool = True,
-    diffusion_attention_backend: str = "reference",
+    diffusion_attention_backend: str = DEFAULT_DIFFUSION_ATTENTION_BACKEND,
     diffusion_cuda_graph: bool = False,
     early_stop_ipsae_threshold: Optional[float] = None,
     batch_refill: bool = False,
-    diffusion_conditioning_row_chunk_size: Optional[int] = None,
-    serial_diffusion_projection_cache: bool = False,
+    diffusion_conditioning_row_chunk_size: Optional[int] = (
+        DEFAULT_DIFFUSION_CONDITIONING_ROW_CHUNK_SIZE
+    ),
+    serial_diffusion_projection_cache: bool = DEFAULT_SERIAL_DIFFUSION_PROJECTION_CACHE,
 ) -> OpenDDEConfig:
     """The inference config of the ``pred`` options (see ``predict``)."""
     if use_rna_msa and not use_msa:
@@ -530,14 +535,15 @@ def inference_jsons(
 )
 @click.option(
     "--diffusion_conditioning_row_chunk_size",
-    type=click.IntRange(min=1),
-    default=None,
-    help="Build the shared diffusion pair cache in row chunks to limit peak memory.",
+    type=click.IntRange(min=0),
+    default=DEFAULT_DIFFUSION_CONDITIONING_ROW_CHUNK_SIZE,
+    show_default=True,
+    help="Rows per chunk when building the diffusion pair cache. 0 disables chunking.",
 )
 @click.option(
     "--serial_diffusion_projection_cache",
     type=bool,
-    default=False,
+    default=DEFAULT_SERIAL_DIFFUSION_PROJECTION_CACHE,
     show_default=True,
     help="Reuse fixed single and pair projections in serial diffusion.",
 )
@@ -558,7 +564,7 @@ def inference_jsons(
 @click.option(
     "--diffusion_attention_backend",
     type=click.Choice(("reference", "efficient")),
-    default="reference",
+    default=DEFAULT_DIFFUSION_ATTENTION_BACKEND,
     show_default=True,
     help="Diffusion attention layout: reference or efficient.",
 )

@@ -314,19 +314,19 @@ def opendde_kernel_inference_context(configs: OpenDDEConfig):
         return
     switch = os.environ.get("OPENDDE_KERNEL", "auto").strip().lower()
     settings = getattr(configs, "infer_setting", None)
+    cache_enabled = getattr(configs, "enable_diffusion_shared_vars_cache", True)
     native_option = None
     if getattr(settings, "diffusion_attention_backend", "reference") == "efficient":
         native_option = "diffusion_attention_backend=efficient"
-    elif getattr(settings, "diffusion_conditioning_row_chunk_size", None) is not None:
+    elif cache_enabled and getattr(
+        settings, "diffusion_conditioning_row_chunk_size", None
+    ):
         native_option = "diffusion_conditioning_row_chunk_size"
-    elif getattr(settings, "serial_diffusion_projection_cache", False):
+    elif cache_enabled and getattr(
+        settings, "serial_diffusion_projection_cache", False
+    ):
         native_option = "serial_diffusion_projection_cache"
-    if native_option is not None:
-        if switch == "1":
-            raise ValueError(
-                f"{native_option} requires native OpenDDE inference. "
-                "Set OPENDDE_KERNEL=0."
-            )
+    if native_option is not None and switch != "1":
         logger.info("Using native OpenDDE inference for %s.", native_option)
         yield
         return
@@ -369,8 +369,26 @@ def opendde_kernel_inference_context(configs: OpenDDEConfig):
         yield
         return
 
-    with context_factory(configs):
-        yield
+    if native_option is None:
+        with context_factory(configs):
+            yield
+        return
+
+    # Explicitly selecting the external kernel takes precedence over the
+    # native diffusion defaults for this serial inference run.
+    configs.infer_setting = settings.model_copy(
+        update={
+            "diffusion_attention_backend": "reference",
+            "diffusion_conditioning_row_chunk_size": None,
+            "serial_diffusion_projection_cache": False,
+        }
+    )
+    try:
+        logger.info("Using OpenDDE-Kernel with its serial diffusion settings.")
+        with context_factory(configs):
+            yield
+    finally:
+        configs.infer_setting = settings
 
 
 def main(configs: OpenDDEConfig) -> None:

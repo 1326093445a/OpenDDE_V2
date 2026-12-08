@@ -809,7 +809,7 @@ class OpenDDE(nn.Module):
         cache: dict[str, Any] = {}
         if self.enable_diffusion_shared_vars_cache:
             row_chunk_size = (
-                self.configs.infer_setting.diffusion_conditioning_row_chunk_size
+                self.configs.infer_setting.diffusion_conditioning_row_chunk_size or None
                 if not torch.is_grad_enabled() and not self.training
                 else None
             )

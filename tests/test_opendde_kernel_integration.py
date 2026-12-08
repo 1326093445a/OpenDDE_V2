@@ -101,8 +101,8 @@ def test_installed_opendde_kernel_delegates_disable_flag(monkeypatch):
     assert called == [cfg]
 
 
-def test_serial_efficient_attention_uses_native_model(monkeypatch):
-    cfg = batch_inference.build_predict_config(diffusion_attention_backend="efficient")
+def test_serial_defaults_use_native_model(monkeypatch):
+    cfg = batch_inference.build_predict_config()
     assert not inference.native_batching_enabled(cfg)
     _install_fake_opendde_kernel(
         monkeypatch, lambda _: pytest.fail("efficient attention needs the native model")
@@ -110,12 +110,24 @@ def test_serial_efficient_attention_uses_native_model(monkeypatch):
     monkeypatch.setenv("OPENDDE_KERNEL", "auto")
     with inference.opendde_kernel_inference_context(cfg):
         pass
+
+
+def test_explicit_kernel_selection_overrides_serial_defaults(monkeypatch):
+    cfg = batch_inference.build_predict_config()
+    settings = cfg.infer_setting
+
+    @contextmanager
+    def fake_context(configs):
+        assert configs.infer_setting.diffusion_attention_backend == "reference"
+        assert configs.infer_setting.diffusion_conditioning_row_chunk_size is None
+        assert configs.infer_setting.serial_diffusion_projection_cache is False
+        yield
+
+    _install_fake_opendde_kernel(monkeypatch, fake_context)
     monkeypatch.setenv("OPENDDE_KERNEL", "1")
-    with (
-        pytest.raises(ValueError, match="diffusion_attention_backend=efficient"),
-        inference.opendde_kernel_inference_context(cfg),
-    ):
-        pytest.fail("Conflicting kernel selections must fail before inference")
+    with inference.opendde_kernel_inference_context(cfg):
+        assert cfg.infer_setting is not settings
+    assert cfg.infer_setting is settings
 
 
 def test_opendde_v1_skips_auto_activation_and_rejects_strict_flag(monkeypatch):

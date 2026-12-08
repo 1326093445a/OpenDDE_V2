@@ -52,20 +52,18 @@ keeps gradients. See [V2 validation and commands](v2_inference_optimizations.md)
 
 When [`opendde-kernel`](https://github.com/aurekaresearch/OpenDDE-Kernel) is
 installed alongside OpenDDE on Linux `x86_64` with an NVIDIA GPU (Compute
-Capability ≥ 8.0), standard `opendde_v2` inference commands (`opendde pred`,
-`python runner/batch_inference.py pred`, and `python runner/inference.py`)
-**automatically** activate it for legacy serial inference through
-`opendde_kernel.opendde_inference_context(configs)` before job scheduling and
-model construction:
+Capability ≥ 8.0), select it for serial `opendde_v2` inference with
+`OPENDDE_KERNEL=1`. The runner enters the package's inference context before
+job scheduling and model construction.
 
 ```bash
-opendde pred -i examples/cofold/input.json -o ./output -n opendde_v2 --dtype bf16
+OPENDDE_KERNEL=1 opendde pred -i examples/cofold/input.json -o ./output -n opendde_v2 --dtype bf16
 ```
 
 - **Environment controls**:
-  - `OPENDDE_KERNEL=auto` (default): automatically activate on supported CUDA GPUs for `opendde_v2`; fall back cleanly when `opendde-kernel` is absent or on CPU/MPS/non-v2 models.
+  - `OPENDDE_KERNEL=auto` (default): use native OpenDDE with the default diffusion settings. Serial V2 jobs can auto-activate the package on supported CUDA GPUs when efficient attention, row chunking, and serial projection caching are disabled.
   - `OPENDDE_KERNEL=0`: disable OpenDDE-Kernel and run standard OpenDDE inference.
-  - `OPENDDE_KERNEL=1`: require OpenDDE-Kernel and fail fast if it is unavailable or incompatible.
+  - `OPENDDE_KERNEL=1`: require OpenDDE-Kernel with its serial diffusion settings and fail fast if it is unavailable or incompatible.
   - `OPENDDE_KERNEL_MEMORY_MODE=low_memory`: enable row-owned low-memory mode for long sequences under multi-GPU context parallelism (`torchrun --standalone --nproc-per-node=4 -m runner.batch_inference pred ...`).
   - `OPENDDE_KERNEL_NUMERIC_MODE=compat`: closer arithmetic parity with reference PyTorch in context-parallel mode.
 - **Note**: `opendde-kernel` acceleration targets `opendde_v2` checkpoints (`opendde_v1` automatically uses the standard OpenDDE path).

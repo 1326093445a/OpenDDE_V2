@@ -128,7 +128,7 @@ def test_cuda_attention_layouts_preserve_masks_and_precision(shape, dtype, bias_
     torch.testing.assert_close(got, want, atol=tolerance, rtol=tolerance)
 
 
-def test_config_defaults_keep_reference_backend():
+def test_config_defaults_use_efficient_backend():
     required = dict(
         chunk_size=None,
         dynamic_chunk_size=False,
@@ -136,7 +136,7 @@ def test_config_defaults_keep_reference_backend():
         sample_diffusion_chunk_size=5,
     )
     config = InferSettingConfig(**required)
-    assert config.diffusion_attention_backend == "reference"
+    assert config.diffusion_attention_backend == "efficient"
     assert config.reuse_diffusion_window_masks is True
     with pytest.raises(ValueError):
         InferSettingConfig(**required, diffusion_attention_backend="invalid")
@@ -177,6 +177,7 @@ def test_eight_job_cuda_model_keeps_sample_and_atom_ownership(sample_chunk):
     cfg.infer_setting.sample_diffusion_chunk_size = sample_chunk
     cfg.enable_efficient_fusion = True
     cfg.enable_diffusion_shared_vars_cache = True
+    cfg.infer_setting.diffusion_attention_backend = "reference"
     model = OpenDDE(cfg).cuda().eval()
     with torch.no_grad():
         for param in model.parameters():
